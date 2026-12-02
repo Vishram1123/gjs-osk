@@ -87,14 +87,12 @@ let extract_dir = GLib.get_user_cache_dir() + "/gjs-osk";
 function isEventInActor(actor, event) {
     if (actor === null || !actor.visible || !actor.mapped)
         return false;
-    const [x, y] = event.get_coords();
-    const [actorX, actorY] = actor.get_transformed_position();
-    const [actorW, actorH] = actor.get_transformed_size();
+    let [x, y] = event.get_coords();
+    let [actorX, actorY] = actor.get_transformed_position();
+    let [actorW, actorH] = actor.get_transformed_size();
     return x >= actorX && x <= actorX + actorW && y >= actorY && y <= actorY + actorH;
 }
 
-// Shell's own OSK switches to typing-booster while it is in use and restores the previous engine afterwards.
-// It only does this when typing-booster is installed and the current source is a plain XKB layout.
 function setOskCompletion(enabled) {
     IBusManager.getIBusManager().setCompletionEnabled(enabled)
         .then(() => Main.inputMethod.update())
@@ -149,10 +147,9 @@ export default class GjsOskExtension extends Extension {
             if (this._toggle) {
                 this._quick_settings_indicator.quickSettingsItems =
                     this._quick_settings_indicator.quickSettingsItems.filter(item => item !== this._toggle);
-                this._toggle.destroy();
+            this._toggle.destroy();
             }
-        } catch (e) {
-        }
+        } catch (e) { }
         this._toggle = new KeyboardMenuToggle(this);
         this._quick_settings_indicator.quickSettingsItems.push(this._toggle);
     }
@@ -160,7 +157,7 @@ export default class GjsOskExtension extends Extension {
     _onWake() {
         this._rebuildToggle();
         if (typeof this.refresh === 'function') {
-            this.refresh();
+        this.refresh();
         }
     }
 
@@ -174,9 +171,7 @@ export default class GjsOskExtension extends Extension {
         this._activeClutterText = null;
         this._lastTrackedFocus = null;
         this._lastImFocused = false;
-        const tapMode = this.settings.get_int("enable-tap-gesture");
-        this.lastInputMethod = tapMode === 2;
-
+        this.lastInputMethod = this.settings.get_int("enable-tap-gesture") == 2;
         this.openInterval = setInterval(() => {
             if (this.Keyboard != null) {
                 if (global.stage.key_focus != null && this.Keyboard.contains(global.stage.key_focus) && this.Keyboard.prevKeyFocus != null) {
@@ -184,31 +179,21 @@ export default class GjsOskExtension extends Extension {
                 }
                 this.Keyboard.get_parent().set_child_at_index(this.Keyboard, this.Keyboard.get_parent().get_n_children() - 1);
                 this.Keyboard.set_child_at_index(this.Keyboard.box, this.Keyboard.get_n_children() - 1);
-
-                if (this._activeClutterText !== null) {
-                    const text = this._activeClutterText;
-                    const stillFocused = text.mapped && text.visible &&
-                        (global.stage.key_focus === text || text.has_key_focus?.());
-                    if (!stillFocused) {
-                        this._activeClutterText = null;
-                    }
+                if (this._activeClutterText !== null && !(this._activeClutterText.mapped && this._activeClutterText.visible && global.stage.key_focus === this._activeClutterText)) {
+                    this._activeClutterText = null;
                 }
-
-                const imFocus = Main.inputMethod.currentFocus;
-                const imFocused = imFocus != null && imFocus.is_focused();
+                this.Keyboard.updateEdgeStrip();
+                let imFocus = Main.inputMethod.currentFocus;
+                let imFocused = imFocus != null && imFocus.is_focused();
                 if (imFocus !== this._lastTrackedFocus || (!imFocused && this._lastImFocused)) {
                     this._lastTrackedFocus = imFocus;
                     this.Keyboard.closedFromButton = false;
                 }
                 this._lastImFocused = imFocused;
-
-                const hasTextFocus = imFocused || this._activeClutterText !== null;
-                const currentTapMode = this.settings.get_int("enable-tap-gesture");
-                const canAutoOpen = currentTapMode !== 0 && this.lastInputMethod;
-
+                let hasTextFocus = imFocused || this._activeClutterText !== null;
                 if (!this.Keyboard.openedFromButton) {
                     if (hasTextFocus && !this.Keyboard.closedFromButton) {
-                        if (canAutoOpen) {
+                        if (this.settings.get_int("enable-tap-gesture") != 0 && this.lastInputMethod) {
                             this._openKeyboard();
                         }
                     } else if (!hasTextFocus && !this.Keyboard._dragging) {
@@ -218,54 +203,40 @@ export default class GjsOskExtension extends Extension {
                 }
             }
         }, 300);
-
         this._forwardingEvent = false;
         this.tapConnect = global.stage.connect("captured-event", (_actor, event) => {
             if (this._forwardingEvent) {
                 return Clutter.EVENT_PROPAGATE;
             }
-            const type = event.type();
-            const tapModeNow = this.settings.get_int("enable-tap-gesture");
-            if (type !== Clutter.EventType.ENTER && type !== Clutter.EventType.LEAVE) {
-                const isTouch = type >= Clutter.EventType.TOUCH_BEGIN && type <= Clutter.EventType.TOUCH_CANCEL;
-                this.lastInputMethod = [false, isTouch, true][tapModeNow];
+            let tapMode = this.settings.get_int("enable-tap-gesture");
+            let isTouch = event.type() >= 9 && event.type() <= 12;
+            if (event.type() !== 4 && event.type() !== 5) {
+                this.lastInputMethod = [isTouch, isTouch, true][tapMode]
             }
-
-            const isPointerOrTouch =
-                type === Clutter.EventType.BUTTON_PRESS ||
-                type === Clutter.EventType.BUTTON_RELEASE ||
-                type === Clutter.EventType.MOTION ||
-                (type >= Clutter.EventType.TOUCH_BEGIN && type <= Clutter.EventType.TOUCH_CANCEL);
-
-            if (isPointerOrTouch && this.Keyboard != null && this.Keyboard.opened && !this.Keyboard._dragging) {
-                const actor = global.stage.get_event_actor(event);
-                if (actor != null && this.Keyboard.contains(actor)) {
+            if (this.Keyboard != null && this.Keyboard.opened && !this.Keyboard._dragging && ([3, 6, 7].includes(event.type()) || isTouch)) {
+                let ac = global.stage.get_event_actor(event)
+                if (ac != null && this.Keyboard.contains(ac)) {
                     this._forwardingEvent = true;
                     try {
-                        actor.event(event, true);
-                        actor.event(event, false);
+                        ac.event(event, true);
+                        ac.event(event, false);
                     } finally {
                         this._forwardingEvent = false;
                     }
                     return Clutter.EVENT_STOP;
                 }
             }
-
-            const isTouchEnd = type === Clutter.EventType.TOUCH_END;
-            const isButtonRelease = type === Clutter.EventType.BUTTON_RELEASE;
-            const triggerByMode = [false, isTouchEnd, isButtonRelease || isTouchEnd][tapModeNow];
-
-            if (triggerByMode && this.Keyboard != null) {
-                const actor = global.stage.get_event_actor(event);
-                if (actor instanceof Clutter.Text && !this.Keyboard.contains(actor)) {
-                    this._activeClutterText = actor;
+            if ([false, event.type() == 11, event.type() == 7 || event.type() == 11][tapMode] && this.Keyboard != null) {
+                let ac = global.stage.get_event_actor(event)
+                if (ac instanceof Clutter.Text && !this.Keyboard.contains(ac)) {
+                    this._activeClutterText = ac;
                     if (!this.Keyboard.opened && !this.Keyboard.closedFromButton && !this.Keyboard.openedFromButton) {
                         this._openKeyboard();
                     }
                 }
             }
             return Clutter.EVENT_PROPAGATE;
-        });
+        })
     }
 
     fail(error, method = null, instance = null) {
@@ -501,9 +472,13 @@ export default class GjsOskExtension extends Extension {
                                 for (const key of Object.getOwnPropertyNames(Target.prototype)) {
                                     const fn = instance[key];
                                     if (typeof fn === "function" && key !== "constructor") {
-                                        instance[key] = async (...fnArgs) => {
+                                        instance[key] = (...fnArgs) => {
                                             try {
-                                                return await fn.apply(instance, fnArgs);
+                                                const res = fn.apply(instance, fnArgs);
+                                                if (res instanceof Promise) {
+                                                    return res.catch(err => handler(err, key, instance));
+                                                }
+                                                return res;
                                             } catch (err) {
                                                 handler(err, key, instance);
                                             }
@@ -603,9 +578,17 @@ export default class GjsOskExtension extends Extension {
                 });
                 this._indicator.add_child(icon);
 
-                this._indicator.connect("button-press-event", () => this._toggleKeyboard());
+                this._indicator.clear_actions();
+                this._indicator.connect("button-press-event", () => {
+                    this._toggleKeyboard();
+                    return Clutter.EVENT_STOP;
+                });
                 this._indicator.connect("touch-event", (_actor, event) => {
-                    if (event.type() == Clutter.EventType.TOUCH_END) this._toggleKeyboard()
+                    if (event.type() == Clutter.EventType.TOUCH_END) {
+                        this._toggleKeyboard();
+                        return Clutter.EVENT_STOP;
+                    }
+                    return Clutter.EVENT_PROPAGATE;
                 });
                 Main.panel.addToStatusArea("GJS OSK Indicator", this._indicator);
             } else {
@@ -630,11 +613,11 @@ export default class GjsOskExtension extends Extension {
                         global.stage.remove_action_by_name('GJS-OSK Edge Drag Action');
                     }
                 } else {
-                    if (this.keyboard != null && this.keyboard.bottomDragAction != null) {
+                    if (this.Keyboard != null && this.Keyboard.bottomDragAction != null) {
                         if (EdgeDragAction != null) {
-                            global.stage.add_action_full('osk', Clutter.EventPhase.CAPTURE, this.keyboard.bottomDragAction);
+                            global.stage.add_action_full('osk', Clutter.EventPhase.CAPTURE, this.Keyboard.bottomDragAction);
                         } else {
-                            global.stage.add_action(this.keyboard.bottomDragAction);
+                            global.stage.add_action(this.Keyboard.bottomDragAction);
                         }
                     }
                 }
@@ -661,6 +644,7 @@ export default class GjsOskExtension extends Extension {
         }
         if (this.Keyboard != null)
             this.Keyboard.destroy();
+        setOskCompletion(false);
         this.settings.disconnect(this.settingsHandlers[0]);
         this.darkSchemeSettings.disconnect(this.settingsHandlers[1])
         this.inputLanguageSettings.disconnect(this.settingsHandlers[2])
@@ -738,7 +722,7 @@ class Keyboard extends Dialog {
         this.draggable = false;
         // [insert handwriting 4]
         this.add_child(this.box);
-        this.close();
+        this.close(true);
         this.box.set_name("osk-gjs")
         this.mod = [];
         this.modBtns = [];
@@ -774,6 +758,13 @@ class Keyboard extends Dialog {
                 side = St.Side.BOTTOM;
                 break;
         }
+        this.edgeSide = side;
+        this._swipeSequence = null;
+        this.edgeStrip = new St.Widget({ reactive: true, visible: false });
+        this.edgeStrip.connect("touch-event", (actor, event) => {
+            this.modalEdgeSwipe(event);
+            return Clutter.EVENT_STOP;
+        });
         this.oldBottomDragAction = global.stage.get_action(EdgeDragAction == null ? 'OSK show bottom drag' : 'osk');
         if (this.oldBottomDragAction !== null && this.oldBottomDragAction instanceof Clutter.Action)
             global.stage.remove_action(this.oldBottomDragAction);
@@ -844,18 +835,17 @@ class Keyboard extends Dialog {
         } else {
             this.bottomDragAction = null;
         }
-        this._oldMaybeHandleEvent = null;
-        if (major < 51 && typeof Main.keyboard?.maybeHandleEvent === 'function') {
-            this._oldMaybeHandleEvent = Main.keyboard.maybeHandleEvent;
+        if (major < 51) {
+            this._oldMaybeHandleEvent = Main.keyboard.maybeHandleEvent
             Main.keyboard.maybeHandleEvent = (e) => {
-                let ac = global.stage.get_event_actor(e);
+                let ac = global.stage.get_event_actor(e)
                 if (this.contains(ac)) {
                     ac.event(e, true);
                     ac.event(e, false);
                     return true;
                 }
-                return false;
-            };
+                return false
+            }
         }
         if (this.showSuggestions) {
             this._oldResetSuggestions = Main.keyboard.resetSuggestions
@@ -885,15 +875,18 @@ class Keyboard extends Dialog {
         if (major >= 48) {
             global.display.get_compositor().enable_unredirect()
         }
-        if (this._oldMaybeHandleEvent !== null) {
-            Main.keyboard.maybeHandleEvent = this._oldMaybeHandleEvent;
-            this._oldMaybeHandleEvent = null;
+        if (major < 51) {
+            Main.keyboard.maybeHandleEvent = this._oldMaybeHandleEvent
         }
         if (this.showSuggestions) {
             Main.keyboard.resetSuggestions = this._oldResetSuggestions
             Main.keyboard.addSuggestion = this._oldAddSuggestion
             Main.keyboard.setSuggestionsVisible = this._oldSetSuggestionsVisible
             delete Main.keyboard.visible;
+        }
+        if (this.inputDevice) {
+            this.inputDevice.run_dispose();
+            this.inputDevice = null;
         }
         if (this.suggestionTimeout !== null) {
             clearTimeout(this.suggestionTimeout);
@@ -929,8 +922,72 @@ class Keyboard extends Dialog {
             this.keymap.disconnect(this.numLockConnect);
         global.backend.get_monitor_manager().disconnect(this.monitorChecker)
         super.destroy();
+        if (this.edgeStrip != null) {
+            this.edgeStrip.destroy();
+            this.edgeStrip = null;
+        }
         if (this.nonDragBlocker !== null) {
             Main.layoutManager.removeChrome(this.nonDragBlocker)
+        }
+    }
+
+    updateEdgeStrip() {
+        if (this.edgeStrip == null)
+            return;
+        if (this.edgeSide == null || this.settings.get_boolean("disable-edge-swipe") || (this._swipeSequence == null && (Main.modalCount == 0 || this.opened))) {
+            this.edgeStrip.hide();
+            return;
+        }
+        let monitor = Main.layoutManager.monitors[currentMonitorId] ?? Main.layoutManager.primaryMonitor;
+        let thickness = 30;
+        let horizontal = this.edgeSide % 2 == 0;
+        this.edgeStrip.set_size(horizontal ? monitor.width : thickness, horizontal ? thickness : monitor.height);
+        this.edgeStrip.set_position(
+            this.edgeSide == 1 ? monitor.x + monitor.width - thickness : monitor.x,
+            this.edgeSide == 2 ? monitor.y + monitor.height - thickness : monitor.y
+        );
+        let group = major >= 51 ? global.compositor.get_input_panel_group() : Main.uiGroup;
+        if (this.edgeStrip.get_parent() !== group) {
+            this.edgeStrip.get_parent()?.remove_child(this.edgeStrip);
+            group.add_child(this.edgeStrip);
+        }
+        group.set_child_above_sibling(this.edgeStrip, null);
+        this.edgeStrip.show();
+    }
+
+    modalEdgeSwipe(event) {
+        let type = event.type();
+        if (type < 9 || type > 12)
+            return;
+        let [x, y] = event.get_coords();
+        let slot = event.get_event_sequence().get_slot();
+        if (this._swipeSequence == null) {
+            if (type == 9 && !this.opened && !this.gestureInProgress)
+                this._swipeSequence = { slot, x, y };
+            return;
+        }
+        if (this._swipeSequence.slot != slot)
+            return;
+        let progress = [y - this._swipeSequence.y, this._swipeSequence.x - x, this._swipeSequence.y - y, x - this._swipeSequence.x][this.edgeSide];
+        if (type == 10) {
+            if (progress > 0) {
+                if (!this.gestureInProgress)
+                    this.open(false)
+                this.setOpenState(Math.min(Math.max(0, (progress / (this.edgeSide % 2 == 0 ? this.box.height : this.box.width)) * 100), 100))
+                this.gestureInProgress = true;
+            }
+        } else {
+            this._swipeSequence = null;
+            if (type == 11 && progress >= 80) {
+                this.open(true);
+                this.openedFromButton = true;
+                this.closedFromButton = false;
+            } else if (this.gestureInProgress) {
+                this.close()
+                this.openedFromButton = false;
+                this.closedFromButton = true;
+            }
+            this.gestureInProgress = false;
         }
     }
 
@@ -986,6 +1043,7 @@ class Keyboard extends Dialog {
             this.draggable = false;
             return Clutter.EVENT_STOP;
         } else {
+            this.draggable = false;
             return Clutter.EVENT_STOP;
         }
     }
@@ -1039,12 +1097,12 @@ class Keyboard extends Dialog {
     }
 
     placeOnTop() {
-        const inputPanelGroup = major >= 51 ? global.compositor.get_input_panel_group() : Main.uiGroup;
-        if (inputPanelGroup && this.get_parent() !== inputPanelGroup) {
-            this.get_parent()?.remove_child(this);
+        let inputPanelGroup = major >= 51 ? global.compositor.get_input_panel_group() : Main.uiGroup;
+        if (this.get_parent() !== inputPanelGroup) {
+            this.get_parent().remove_child(this);
             inputPanelGroup.add_child(this);
         }
-        this.get_parent()?.set_child_above_sibling(this, null);
+        this.get_parent().set_child_above_sibling(this, null);
     }
 
     open(noPrep = null, instant = null) {
@@ -1055,10 +1113,10 @@ class Keyboard extends Dialog {
                 global.display.get_compositor().disable_unredirect()
             }
             this.prevKeyFocus = global.stage.key_focus
-            this.inputDevice = global.stage.context.get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+            if (!this.inputDevice)
+                this.inputDevice = global.stage.context.get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
             this.state = State.OPENING
-            if (this.showSuggestions && this.settings.get_boolean("typing-booster-on-osk"))
-                setOskCompletion(true);
+            setOskCompletion(this.showSuggestions && this.settings.get_boolean("typing-booster-on-osk"));
             this.show();
             this.placeOnTop();
         }
@@ -1146,14 +1204,15 @@ class Keyboard extends Dialog {
 
     vfunc_button_press_event() {
         this.delta = [Clutter.get_current_event().get_coords()[0] - this.translation_x, Clutter.get_current_event().get_coords()[1] - this.translation_y];
-        return this.startDragging(Clutter.get_current_event(), this.delta)
+        this.startDragging(Clutter.get_current_event(), this.delta);
+        return Clutter.EVENT_STOP;
     }
 
     vfunc_button_release_event() {
         if (this._dragging && !this._grabbedSequence) {
             return this.endDragging();
         }
-        return Clutter.EVENT_PROPAGATE;
+        return Clutter.EVENT_STOP;
     }
 
     vfunc_motion_event() {
@@ -1183,12 +1242,14 @@ class Keyboard extends Dialog {
         } else if (this._grabbedSequence && sequence.get_slot() === this._grabbedSequence.get_slot()) {
             if (event.type() == Clutter.EventType.TOUCH_UPDATE) {
                 return this.motionEvent(event);
-            } else if (event.type() == Clutter.EventType.TOUCH_END) {
+            } else if (event.type() == Clutter.EventType.TOUCH_END || event.type() == Clutter.EventType.TOUCH_CANCEL) {
                 return this.endDragging();
             }
         }
 
-        return Clutter.EVENT_PROPAGATE;
+        return (event.type() == Clutter.EventType.TOUCH_END || event.type() == Clutter.EventType.TOUCH_CANCEL)
+            ? Clutter.EVENT_STOP
+            : Clutter.EVENT_PROPAGATE;
     }
 
     attachSuggestionBox(handle, widthFraction = 1) {
@@ -1260,13 +1321,66 @@ class Keyboard extends Dialog {
                 this.lastSuggestionTap = now;
                 callback();
             }
-            btn.connect("button-press-event", select)
-            btn.connect("touch-event", () => {
-                if (Clutter.get_current_event().type() == Clutter.EventType.TOUCH_BEGIN)
+            let pressed = false;
+            const startPress = () => {
+                pressed = true;
+                btn.add_style_pseudo_class("pressed");
+            };
+            const endPress = (trigger) => {
+                if (!pressed)
+                    return;
+                pressed = false;
+                btn.remove_style_pseudo_class("pressed");
+                if (trigger)
                     select();
-            })
+            };
+            btn.connect("leave-event", () => {
+                endPress(false);
+                return Clutter.EVENT_PROPAGATE;
+            });
+            btn.connect("button-press-event", () => {
+                startPress();
+                return Clutter.EVENT_STOP;
+            });
+            btn.connect("button-release-event", () => {
+                endPress(true);
+                return Clutter.EVENT_STOP;
+            });
+            btn.connect("touch-event", (_actor, event) => {
+                const type = event.type();
+                if (type == Clutter.EventType.TOUCH_BEGIN) {
+                    startPress();
+                    return Clutter.EVENT_STOP;
+                } else if (type == Clutter.EventType.TOUCH_END) {
+                    endPress(true);
+                    return Clutter.EVENT_STOP;
+                } else if (type == Clutter.EventType.TOUCH_CANCEL) {
+                    endPress(false);
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
             this.suggestionBox.add_child(btn);
         })
+    }
+
+    _connectControlButton(btn, action) {
+        btn.clear_actions();
+        btn.connect("button-press-event", () => {
+            action();
+            return Clutter.EVENT_STOP;
+        });
+        btn.connect("button-release-event", () => Clutter.EVENT_STOP);
+        btn.connect("touch-event", (_actor, event) => {
+            const type = event.type();
+            if (type == Clutter.EventType.TOUCH_BEGIN) {
+                action();
+                return Clutter.EVENT_STOP;
+            }
+            if (type == Clutter.EventType.TOUCH_END || type == Clutter.EventType.TOUCH_CANCEL)
+                return Clutter.EVENT_STOP;
+            return Clutter.EVENT_PROPAGATE;
+        });
     }
 
     buildUI() {
@@ -1506,13 +1620,7 @@ class Keyboard extends Dialog {
                 })
                 settingsBtn.add_style_class_name("settings_btn")
                 settingsBtn.add_style_class_name("key")
-                settingsBtn.connect("button-press-event", () => {
-                    this.settingsOpenFunction();
-                })
-                settingsBtn.connect("touch-event", () => {
-                    if (Clutter.get_current_event().type() == Clutter.EventType.TOUCH_BEGIN)
-                        this.settingsOpenFunction();
-                })
+                this._connectControlButton(settingsBtn, () => this.settingsOpenFunction());
                 this.keys.push(settingsBtn)
                 gridLeft.attach(settingsBtn, 0, 0, 2 * topBtnWidth, 3)
             } else {
@@ -1526,16 +1634,10 @@ class Keyboard extends Dialog {
                 })
                 closeBtn.add_style_class_name("close_btn")
                 closeBtn.add_style_class_name("key")
-                closeBtn.connect("button-press-event", () => {
+                this._connectControlButton(closeBtn, () => {
                     this.extensionObject._closeKeyboard();
                     this.closedFromButton = true;
-                })
-                closeBtn.connect("touch-event", () => {
-                    if (Clutter.get_current_event().type() == Clutter.EventType.TOUCH_BEGIN) {
-                        this.extensionObject._closeKeyboard();
-                        this.closedFromButton = true;
-                    }
-                })
+                });
                 gridRight.attach(closeBtn, (rowSize - 2 * topBtnWidth), 0, 2 * topBtnWidth, 3)
                 this.keys.push(closeBtn)
             } else {
@@ -1617,13 +1719,7 @@ class Keyboard extends Dialog {
                 })
                 settingsBtn.add_style_class_name("settings_btn")
                 settingsBtn.add_style_class_name("key")
-                settingsBtn.connect("button-press-event", () => {
-                    this.settingsOpenFunction();
-                })
-                settingsBtn.connect("touch-event", () => {
-                    if (Clutter.get_current_event().type() == Clutter.EventType.TOUCH_BEGIN)
-                        this.settingsOpenFunction();
-                })
+                this._connectControlButton(settingsBtn, () => this.settingsOpenFunction());
                 this.keys.push(settingsBtn)
                 grid.attach(settingsBtn, 0, 0, 2 * topBtnWidth, 3)
             } else {
@@ -1636,16 +1732,10 @@ class Keyboard extends Dialog {
                 })
                 closeBtn.add_style_class_name("close_btn")
                 closeBtn.add_style_class_name("key")
-                closeBtn.connect("button-press-event", () => {
+                this._connectControlButton(closeBtn, () => {
                     this.extensionObject._closeKeyboard();
                     this.closedFromButton = true;
-                })
-                closeBtn.connect("touch-event", () => {
-                    if (Clutter.get_current_event().type() == Clutter.EventType.TOUCH_BEGIN) {
-                        this.extensionObject._closeKeyboard();
-                        this.closedFromButton = true;
-                    }
-                })
+                });
                 grid.attach(closeBtn, (rowSize - 2 * topBtnWidth), 0, 2 * topBtnWidth, 3)
                 this.keys.push(closeBtn)
             } else {
@@ -1707,8 +1797,10 @@ class Keyboard extends Dialog {
                 }
             })
             let pressEv = (evType) => {
-                this.box.set_child_at_index(item, this.box.get_children().length - 1);
+                if (item.get_parent() === this.box)
+                    this.box.set_child_at_index(item, this.box.get_children().length - 1);
                 item.space_motion_handler = null
+                item.key_pressed = true;
                 item.set_scale(1.2, 1.2)
                 item.add_style_pseudo_class("pressed")
                 let player = global.display.get_sound_player();
@@ -1725,6 +1817,7 @@ class Keyboard extends Dialog {
                     item.button_pressed = setTimeout(() => {
                         const oldModBtns = this.modBtns
                         item.button_repeat = setInterval(() => {
+                            item.key_pressed = false;
                             if (this.settings.get_boolean("play-sound")) {
                                 if (this.settings.get_string("sound-file") != "") {
                                     const sound_file = Gio.File.new_for_path(this.settings.get_string("sound-file"))
@@ -1798,7 +1891,7 @@ class Keyboard extends Dialog {
                 if (item.space_motion_handler !== null) {
                     item.disconnect(item.space_motion_handler)
                     item.space_motion_handler = null;
-                } else if (item.key_pressed == true || item.space_motion_handler == null) {
+                } else if (item.key_pressed) {
                     try {
                         if (!item.char.isMod) {
                             this.decideMod(item.char)
@@ -1811,15 +1904,25 @@ class Keyboard extends Dialog {
                 item.key_pressed = false;
             }
             item.clear_actions();
-            item.connect("button-press-event", () => pressEv("mouse"))
-            item.connect("button-release-event", releaseEv)
-            item.connect("touch-event", () => {
-                if (Clutter.get_current_event().type() == Clutter.EventType.TOUCH_BEGIN) {
-                    pressEv("touch")
-                } else if (Clutter.get_current_event().type() == Clutter.EventType.TOUCH_END || Clutter.get_current_event().type() == Clutter.EventType.TOUCH_CANCEL) {
-                    releaseEv()
+            item.connect("button-press-event", () => {
+                pressEv("mouse");
+                return Clutter.EVENT_STOP;
+            });
+            item.connect("button-release-event", () => {
+                releaseEv();
+                return Clutter.EVENT_STOP;
+            });
+            item.connect("touch-event", (_actor, event) => {
+                const type = event.type();
+                if (type == Clutter.EventType.TOUCH_BEGIN) {
+                    pressEv("touch");
+                    return Clutter.EVENT_STOP;
+                } else if (type == Clutter.EventType.TOUCH_END || type == Clutter.EventType.TOUCH_CANCEL) {
+                    releaseEv();
+                    return Clutter.EVENT_STOP;
                 }
-            })
+                return Clutter.EVENT_PROPAGATE;
+            });
         });
     }
 
@@ -1877,6 +1980,8 @@ class Keyboard extends Dialog {
             }
             this.keyTimeoutFunc = () => {
                 const currKeys = keys
+                this.keyTimeout = null;
+                this.keyTimeoutFunc = null;
                 for (var j = currKeys.length - 1; j >= 0; j--) {
                     this.inputDevice.notify_key(event_time, currKeys[j], Clutter.KeyState.RELEASED);
                 }
@@ -1890,10 +1995,7 @@ class Keyboard extends Dialog {
     }
 
     decideMod(i, mBtn) {
-        if (!i) return;
-        const needsButton = [29, 56, 97, 125, 126, 100, 42, 54, 58, 69].includes(i.code);
-        if (needsButton && (!mBtn || !mBtn.char)) return;
-
+        if (!i || ([29, 56, 97, 125, 126, 100, 42, 54, 58, 69].includes(i.code) && (!mBtn || !mBtn.char))) return;
         if (i.code == 29 || i.code == 56 || i.code == 97 || i.code == 125 || i.code == 126) {
             this.setNormMod(mBtn);
         } else if (i.code == 100) {
@@ -1938,7 +2040,6 @@ class Keyboard extends Dialog {
     }
 
     setAlt(button) {
-        if (!button || !button.char) return;
         this.alt = !this.alt;
         this.updateKeyLabels();
         if (!this.alt) {
@@ -1948,7 +2049,6 @@ class Keyboard extends Dialog {
     }
 
     setShift(button) {
-        if (!button || button.char == undefined) return;
         this.shift = !this.shift;
         this.updateKeyLabels();
         if (!this.shift) {
@@ -1965,29 +2065,28 @@ class Keyboard extends Dialog {
             if (key.char != undefined) {
                 let layer = (this.alt ? 'alt' : '') + (this.shift ? 'shift' : '') + (this.numsL ? 'num' : '') + (this.capsL ? 'caps' : '') + (this.numsL || this.capsL ? 'lock' : '')
                 if (layer == '') layer = 'default'
-                let label = key.char.layers[layer];
-                if (label === undefined) label = key.char.layers['default'];
-                key.label = label;
+                key.label = key.char.layers[layer] ?? key.char.layers['default'];
             }
         });
     }
 
 
     setNormMod(button) {
-        if (!button || button.char == undefined) return;
         if (this.mod.includes(button.char.code)) {
-            this.mod.splice(this.mod.indexOf(button.char.code), this.mod.indexOf(button.char.code) + 1);
+            this.mod.splice(this.mod.indexOf(button.char.code), 1);
             if (!(button.char.code == 42) && !(button.char.code == 54))
                 button.remove_style_class_name("selected");
-            this.modBtns.splice(this.modBtns.indexOf(button), this.modBtns.indexOf(button) + 1);
-            this.inputDevice.notify_key(Clutter.get_current_event_time(), button.char.code, Clutter.KeyState.RELEASED);
+            const btnIdx = this.modBtns.indexOf(button);
+            if (btnIdx >= 0)
+                this.modBtns.splice(btnIdx, 1);
+            this.inputDevice.notify_key(Clutter.get_current_event_time() * 1000, button.char.code, Clutter.KeyState.RELEASED);
             this.sendKey([button.char.code])
         } else {
             if (!(button.char.code == 42) && !(button.char.code == 54))
                 button.add_style_class_name("selected");
             this.mod.push(button.char.code);
             this.modBtns.push(button);
-            this.inputDevice.notify_key(Clutter.get_current_event_time(), button.char.code, Clutter.KeyState.PRESSED);
+            this.inputDevice.notify_key(Clutter.get_current_event_time() * 1000, button.char.code, Clutter.KeyState.PRESSED);
         }
     }
 
