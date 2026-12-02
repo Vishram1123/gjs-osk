@@ -567,7 +567,7 @@ function fillPreferencesWindow(window) {
     const fileRow = new Adw.ActionRow({
         title: _('Sound File'),
         subtitle: settings.get_string('sound-file') || _('No file selected'),
-        activatable: false
+        activatable: false,
     });
 
     const fileButton = new Gtk.Button({
