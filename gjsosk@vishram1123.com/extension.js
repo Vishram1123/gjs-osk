@@ -215,6 +215,7 @@ export default class GjsOskExtension extends Extension {
             winActor = winActor.get_parent();
         this._lastTapWindow = winActor?.meta_window ?? null;
         let imFocus = Main.inputMethod.currentFocus;
+        this._tapStateTimeout = null
         if (!this._lastTapText && this._lastTapWindow !== null && this._lastTapWindow === global.display.focus_window && this.Keyboard != null && !this.Keyboard.opened && imFocus != null && imFocus.is_focused() && this._caretRect != null) {
             if (tapY >= this._caretRect.y - 1.5 * this._caretRect.h && tapY <= this._caretRect.y + 2.5 * this._caretRect.h) {
                 this._tapStateTimeout = setTimeout(() => {
