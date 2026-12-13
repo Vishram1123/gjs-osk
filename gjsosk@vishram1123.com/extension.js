@@ -217,7 +217,7 @@ export default class GjsOskExtension extends Extension {
         let imFocus = Main.inputMethod.currentFocus;
         if (!this._lastTapText && this._lastTapWindow !== null && this._lastTapWindow === global.display.focus_window && this.Keyboard != null && !this.Keyboard.opened && imFocus != null && imFocus.is_focused() && this._caretRect != null) {
             if (tapY >= this._caretRect.y - 1.5 * this._caretRect.h && tapY <= this._caretRect.y + 2.5 * this._caretRect.h) {
-                setTimeout(() => {
+                this._tapStateTimeout = setTimeout(() => {
                     let focus = Main.inputMethod.currentFocus;
                     if (focus != null && focus.is_focused())
                         this._onPanelState(Clutter.InputPanelState.ON);
@@ -245,6 +245,10 @@ export default class GjsOskExtension extends Extension {
         if (this._caretId) {
             Main.inputMethod.disconnect(this._caretId);
             this._caretId = 0;
+        }
+        if (this._tapStateTimeout !== null) {
+            clearTimeout(this._tapStateTimeout);
+            this._tapStateTimeout = null;
         }
     }
 
