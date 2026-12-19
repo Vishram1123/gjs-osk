@@ -130,20 +130,26 @@ function normalizeCustomLayouts(rawValue) {
 
 export default class GjsOskExtension extends Extension {
     _openKeyboard(instant) {
+        if (this.Keyboard == null)
+            return;
         if (this.Keyboard.state == State.CLOSED || this.Keyboard.state == State.CLOSING) {
             this.Keyboard.open(null, !instant ? null : true);
-            this.openBit.set_boolean('keyboard-visible', true);
+            this.openBit?.set_boolean('keyboard-visible', true);
         }
     }
 
     _closeKeyboard(instant) {
+        if (this.Keyboard == null)
+            return;
         if (this.Keyboard.state == State.OPENED || this.Keyboard.state == State.OPENING) {
             this.Keyboard.close(!instant ? null : true);
-            this.openBit.set_boolean('keyboard-visible', false);
+            this.openBit?.set_boolean('keyboard-visible', false);
         }
     }
 
     _toggleKeyboard(instant = false) {
+        if (this.Keyboard == null)
+            return;
         if (!this.Keyboard.opened) {
             this._openKeyboard(instant);
             this.Keyboard.openedFromButton = true;
@@ -173,8 +179,10 @@ export default class GjsOskExtension extends Extension {
     }
 
     _onPanelState(state) {
+        if (this.settings == null || this.Keyboard == null)
+            return;
         let tapMode = this.settings.get_int("enable-tap-gesture");
-        if (this.Keyboard == null || tapMode == 0)
+        if (tapMode == 0)
             return;
         let enabled;
         if (state == Clutter.InputPanelState.OFF)
@@ -215,7 +223,10 @@ export default class GjsOskExtension extends Extension {
             winActor = winActor.get_parent();
         this._lastTapWindow = winActor?.meta_window ?? null;
         let imFocus = Main.inputMethod.currentFocus;
-        this._tapStateTimeout = null
+        if (this._tapStateTimeout !== null) {
+            clearTimeout(this._tapStateTimeout);
+            this._tapStateTimeout = null;
+        }
         if (!this._lastTapText && this._lastTapWindow !== null && this._lastTapWindow === global.display.focus_window && this.Keyboard != null && !this.Keyboard.opened && imFocus != null && imFocus.is_focused() && this._caretRect != null) {
             if (tapY >= this._caretRect.y - 1.5 * this._caretRect.h && tapY <= this._caretRect.y + 2.5 * this._caretRect.h) {
                 this._tapStateTimeout = setTimeout(() => {
@@ -284,7 +295,9 @@ export default class GjsOskExtension extends Extension {
                 if (global.stage.key_focus != null && this.Keyboard.contains(global.stage.key_focus) && this.Keyboard.prevKeyFocus != null) {
                     global.stage.key_focus = this.Keyboard.prevKeyFocus
                 }
-                this.Keyboard.get_parent().set_child_at_index(this.Keyboard, this.Keyboard.get_parent().get_n_children() - 1);
+                const parent = this.Keyboard.get_parent();
+                if (parent)
+                    parent.set_child_at_index(this.Keyboard, parent.get_n_children() - 1);
                 this.Keyboard.set_child_at_index(this.Keyboard.box, this.Keyboard.get_n_children() - 1);
                 this.Keyboard.updateEdgeStrip();
                 let imFocus = Main.inputMethod.currentFocus;
@@ -372,8 +385,12 @@ export default class GjsOskExtension extends Extension {
             }
         }
 
+        this._refreshToken = (this._refreshToken ?? 0) + 1;
         let refresh = () => {
+            const token = ++this._refreshToken;
             (async () => {
+                if (token !== this._refreshToken || this.settings == null)
+                    return;
                 // [insert handwriting 2]
                 let rawCustomLayouts = this.settings.get_string("custom-layout") || "[]";
                 this.customLayouts = normalizeCustomLayouts(rawCustomLayouts);
@@ -535,16 +552,19 @@ export default class GjsOskExtension extends Extension {
                     ]);
 
                     keycodes = JSON.parse(new TextDecoder().decode(await loadFile(keycodesPath)));
+                    if (token !== this._refreshToken || this.settings == null) {
+                        return;
+                    }
                     if (layouts == null)
                         layouts = JSON.parse(new TextDecoder().decode(await loadFile(this.path + '/physicalLayouts.json')));
+
+                    if (token !== this._refreshToken || this.settings == null) {
+                        return;
+                    }
 
                     if (this.Keyboard) {
                         this.Keyboard.destroy();
                         this.Keyboard = null;
-                    }
-
-                    if (this.settings == null) {
-                        return;
                     }
 
                     function withErrorHandler(TargetClass, handler) {
@@ -581,6 +601,8 @@ export default class GjsOskExtension extends Extension {
                     }
                 };
                 await extractKeycodes();
+                if (token !== this._refreshToken || this.settings == null)
+                    return;
                 await initializeKeyboard();
             })().catch(this.fail)
         }
@@ -708,6 +730,7 @@ export default class GjsOskExtension extends Extension {
     }
 
     disable() {
+        this._refreshToken = (this._refreshToken ?? 0) + 1;
         if (this.waitRefresh) {
             clearTimeout(this.waitRefresh);
             this.waitRefresh = null;
@@ -718,13 +741,16 @@ export default class GjsOskExtension extends Extension {
         this._quick_settings_indicator.quickSettingsItems.forEach(item => item.destroy());
         this._quick_settings_indicator.destroy();
         this._quick_settings_indicator = null;
+        this._toggle = null;
 
         if (this._indicator !== null) {
             this._indicator.destroy();
             this._indicator = null;
         }
-        if (this.Keyboard != null)
+        if (this.Keyboard != null) {
             this.Keyboard.destroy();
+            this.Keyboard = null;
+        }
         setOskCompletion(false);
         this.settings.disconnect(this.settingsHandlers[0]);
         this.darkSchemeSettings.disconnect(this.settingsHandlers[1])
@@ -743,14 +769,6 @@ export default class GjsOskExtension extends Extension {
         }
         this.openBit = null;
         this._disconnectInput();
-        if (this._toggle !== null) {
-            try {
-                this._toggle.destroy()
-            } catch { }
-            this._toggle = null
-        }
-        this.settings = null
-        this.Keyboard = null
         keycodes = null
         layouts = null
         if (this._originalLastDeviceIsTouchscreen !== null) {
@@ -944,61 +962,71 @@ class Keyboard extends Dialog {
     }
 
     destroy() {
-        if (major >= 48) {
-            global.display.get_compositor().enable_unredirect()
-        }
-        if (major < 51) {
-            Main.keyboard.maybeHandleEvent = this._oldMaybeHandleEvent
-        }
-        if (this.showSuggestions) {
-            Main.keyboard.resetSuggestions = this._oldResetSuggestions
-            Main.keyboard.addSuggestion = this._oldAddSuggestion
-            Main.keyboard.setSuggestionsVisible = this._oldSetSuggestionsVisible
-            delete Main.keyboard.visible;
-        }
-        if (this.inputDevice) {
-            this.inputDevice = null;
-        }
-        if (this.suggestionTimeout !== null) {
-            clearTimeout(this.suggestionTimeout);
-            this.suggestionTimeout = null;
-        }
-        if (this.oldBottomDragAction !== null && this.oldBottomDragAction instanceof Clutter.Action && EdgeDragAction != null) {
-            global.stage.remove_action_by_name('osk')
-            global.stage.add_action_full('osk', Clutter.EventPhase.CAPTURE, this.oldBottomDragAction)
-        }
-        else if (this.oldBottomDragAction != null) {
-            global.stage.remove_action_by_name('GJS-OSK Edge Drag Action')
-            global.stage.add_action(this.oldBottomDragAction)
-        }
-        if (this.textboxChecker !== null) {
-            clearInterval(this.textboxChecker);
-            this.textboxChecker = null;
-        }
-        if (this.stateTimeout !== null) {
-            clearTimeout(this.stateTimeout);
-            this.stateTimeout = null;
-        }
-        if (this.keyTimeout !== null) {
-            clearTimeout(this.keyTimeout);
-            if (typeof this.keyTimeoutFunc === 'function') {
-                this.keyTimeoutFunc();
+        try {
+            if (major >= 48) {
+                global.display.get_compositor().enable_unredirect()
             }
-            this.keyTimeout = null;
-            this.keyTimeoutFunc = null;
-        }
-        if (this.capsLockConnect && GObject.signal_handler_is_connected(this.keymap, this.capsLockConnect))
-            this.keymap.disconnect(this.capsLockConnect);
-        if (this.numLockConnect && GObject.signal_handler_is_connected(this.keymap, this.numLockConnect))
-            this.keymap.disconnect(this.numLockConnect);
-        global.backend.get_monitor_manager().disconnect(this.monitorChecker)
-        super.destroy();
-        if (this.edgeStrip != null) {
-            this.edgeStrip.destroy();
-            this.edgeStrip = null;
-        }
-        if (this.nonDragBlocker !== null) {
-            Main.layoutManager.removeChrome(this.nonDragBlocker)
+            if (major < 51) {
+                Main.keyboard.maybeHandleEvent = this._oldMaybeHandleEvent
+            }
+            if (this.showSuggestions) {
+                Main.keyboard.resetSuggestions = this._oldResetSuggestions
+                Main.keyboard.addSuggestion = this._oldAddSuggestion
+                Main.keyboard.setSuggestionsVisible = this._oldSetSuggestionsVisible
+                delete Main.keyboard.visible;
+            }
+            if (this.inputDevice) {
+                this.inputDevice = null;
+            }
+            if (this.suggestionTimeout !== null) {
+                clearTimeout(this.suggestionTimeout);
+                this.suggestionTimeout = null;
+            }
+            if (this.oldBottomDragAction !== null && this.oldBottomDragAction instanceof Clutter.Action && EdgeDragAction != null) {
+                global.stage.remove_action_by_name('osk')
+                global.stage.add_action_full('osk', Clutter.EventPhase.CAPTURE, this.oldBottomDragAction)
+            }
+            else if (this.oldBottomDragAction != null) {
+                global.stage.remove_action_by_name('GJS-OSK Edge Drag Action')
+                global.stage.add_action(this.oldBottomDragAction)
+            }
+            if (this.textboxChecker !== null) {
+                clearInterval(this.textboxChecker);
+                this.textboxChecker = null;
+            }
+            if (this.stateTimeout !== null) {
+                clearTimeout(this.stateTimeout);
+                this.stateTimeout = null;
+            }
+            if (this.keyTimeout !== null) {
+                clearTimeout(this.keyTimeout);
+                if (typeof this.keyTimeoutFunc === 'function') {
+                    this.keyTimeoutFunc();
+                }
+                this.keyTimeout = null;
+                this.keyTimeoutFunc = null;
+            }
+            if (this.capsLockConnect && GObject.signal_handler_is_connected(this.keymap, this.capsLockConnect))
+                this.keymap.disconnect(this.capsLockConnect);
+            if (this.numLockConnect && GObject.signal_handler_is_connected(this.keymap, this.numLockConnect))
+                this.keymap.disconnect(this.numLockConnect);
+            if (this.monitorChecker) {
+                global.backend.get_monitor_manager().disconnect(this.monitorChecker);
+                this.monitorChecker = null;
+            }
+        } finally {
+            if (this.edgeStrip != null) {
+                this.edgeStrip.destroy();
+                this.edgeStrip = null;
+            }
+            if (this.nonDragBlocker !== null) {
+                try {
+                    Main.layoutManager.removeChrome(this.nonDragBlocker);
+                } catch { }
+                this.nonDragBlocker.destroy();
+                this.nonDragBlocker = null;
+            }
+            super.destroy();
         }
     }
 
@@ -1239,26 +1267,39 @@ class Keyboard extends Dialog {
         let posY = [this.settings.get_int("snap-spacing-px"), ((monitor.height * .5) - ((this.height * .5))), monitor.height - this.height - this.settings.get_int("snap-spacing-px")][Math.floor((this.settings.get_int("default-snap") / 3))];
         let mX = [-this.box.width, 0, this.box.width][(this.settings.get_int("default-snap") % 3)];
         let mY = [-this.box.height, 0, this.box.height][Math.floor((this.settings.get_int("default-snap") / 3))]
-        this.state = State.CLOSING
-        this.box.ease({
-            opacity: 0,
-            duration: instant == null || !instant ? 100 : 0,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => {
-                this.hide();
-                if (this.stateTimeout !== null) {
-                    clearTimeout(this.stateTimeout);
-                    this.stateTimeout = null;
-                }
-                this.state = State.CLOSED;
-            },
-        });
-        this.ease({
-            translation_x: posX + mX + monitor.x,
-            translation_y: posY + mY + monitor.y,
-            duration: instant == null || !instant ? 100 : 0,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD
-        })
+        if (instant) {
+            this.box.remove_all_transitions();
+            this.remove_all_transitions();
+            this.box.set_opacity(0);
+            this.set_translation(posX + mX + monitor.x, posY + mY + monitor.y, 0);
+            this.hide();
+            if (this.stateTimeout !== null) {
+                clearTimeout(this.stateTimeout);
+                this.stateTimeout = null;
+            }
+            this.state = State.CLOSED;
+        } else {
+            this.state = State.CLOSING
+            this.box.ease({
+                opacity: 0,
+                duration: 100,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => {
+                    this.hide();
+                    if (this.stateTimeout !== null) {
+                        clearTimeout(this.stateTimeout);
+                        this.stateTimeout = null;
+                    }
+                    this.state = State.CLOSED;
+                },
+            });
+            this.ease({
+                translation_x: posX + mX + monitor.x,
+                translation_y: posY + mY + monitor.y,
+                duration: 100,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD
+            })
+        }
         if (!this.settings.get_boolean("enable-drag") && this.nonDragBlocker !== null) {
             Main.layoutManager.removeChrome(this.nonDragBlocker, {
                 affectsStruts: true,
