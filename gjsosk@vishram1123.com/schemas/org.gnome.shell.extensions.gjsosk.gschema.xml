@@ -25,6 +25,9 @@
     <key name="disable-edge-swipe" type="b">
       <default>false</default>
     </key>
+    <key name="show-drag-bar" type="b">
+      <default>true</default>
+    </key>
     <key name="enable-drag" type="b">
       <default>true</default>
     </key>
@@ -81,6 +84,9 @@
     </key>
     <key name="enable-tap-gesture" type="i">
 		<default>1</default>
+    </key>
+    <key name="require-direct-focus" type="b">
+      <default>false</default>
     </key>
     <key name="indicator-enabled" type="b">
       <default>true</default>
