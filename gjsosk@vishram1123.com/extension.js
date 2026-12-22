@@ -202,14 +202,36 @@ export default class GjsOskExtension extends Extension {
                 return;
             if (tapMode == 3 && (!this._lastDeviceTouch || !this._isTabletMode()))
                 return;
-            if (this.settings.get_boolean("require-direct-focus") && !this.Keyboard.opened) {
-                let wasAlreadyFocused = this._lastTapTime > 0 && (this._lastTapTime - this._windowFocusTime) > 500000;
-                if (!wasAlreadyFocused)
+            if (!this.Keyboard.opened) {
+                if (this._windowGrabActive || this._tapMoved)
                     return;
+                if (this._lastWindowGrabEndTime > 0 && this._lastTapTime <= this._lastWindowGrabEndTime)
+                    return;
+                if (this._lastTapWindow != null && this._tapWindowRect != null) {
+                    try {
+                        let r = this._lastTapWindow.get_frame_rect();
+                        if (Math.abs(r.x - this._tapWindowRect.x) > 4 ||
+                            Math.abs(r.y - this._tapWindowRect.y) > 4 ||
+                            Math.abs(r.width - this._tapWindowRect.w) > 4 ||
+                            Math.abs(r.height - this._tapWindowRect.h) > 4)
+                            return;
+                    } catch { }
+                }
+                if (this.settings.get_boolean("require-direct-focus")) {
+                    let wasAlreadyFocused = this._lastTapTime > 0 && (this._lastTapTime - this._windowFocusTime) > 500000;
+                    if (!wasAlreadyFocused)
+                        return;
+                }
+                if (this._touchDown) {
+                    this._pendingTouchOpen = true;
+                    return;
+                }
             }
         }
         if ((Main.inputMethod.contentHints & (Clutter.InputContentHintFlags.INHIBIT_OSK ?? 0)) != 0)
             enabled = false;
+        if (!enabled)
+            this._pendingTouchOpen = false;
         if (!enabled && state != Clutter.InputPanelState.TOGGLE && this.Keyboard.openedFromButton)
             return;
         if (enabled)
@@ -218,24 +240,44 @@ export default class GjsOskExtension extends Extension {
             this._closeKeyboard();
     }
 
+    _clearTapStateTimeout() {
+        if (this._tapStateTimeout !== null) {
+            clearTimeout(this._tapStateTimeout);
+            this._tapStateTimeout = null;
+        }
+    }
+
     _onTap(ac, tapY) {
         if (this.Keyboard != null && this.Keyboard.contains(ac)) {
             this._lastKbPress = GLib.get_monotonic_time();
             return;
         }
+        if (this._windowGrabActive)
+            return;
+        this._clearTapStateTimeout();
         this._lastTapTime = GLib.get_monotonic_time();
         this._lastTapText = ac instanceof Clutter.Text;
         let winActor = ac;
         while (winActor != null && !winActor.meta_window)
             winActor = winActor.get_parent();
         this._lastTapWindow = winActor?.meta_window ?? null;
+        if (this._lastTapWindow != null) {
+            try {
+                let r = this._lastTapWindow.get_frame_rect();
+                this._tapWindowRect = { x: r.x, y: r.y, w: r.width, h: r.height };
+            } catch {
+                this._tapWindowRect = null;
+            }
+        } else {
+            this._tapWindowRect = null;
+        }
         let imFocus = Main.inputMethod.currentFocus;
-        this._tapStateTimeout = null
         if (!this._lastTapText && this._lastTapWindow !== null && this._lastTapWindow === global.display.focus_window && this.Keyboard != null && !this.Keyboard.opened && imFocus != null && imFocus.is_focused() && this._caretRect != null) {
             if (tapY >= this._caretRect.y - 1.5 * this._caretRect.h && tapY <= this._caretRect.y + 2.5 * this._caretRect.h) {
                 this._tapStateTimeout = setTimeout(() => {
+                    this._tapStateTimeout = null;
                     let focus = Main.inputMethod.currentFocus;
-                    if (focus != null && focus.is_focused())
+                    if (focus != null && focus.is_focused() && !this._windowGrabActive && !this._tapMoved)
                         this._onPanelState(Clutter.InputPanelState.ON);
                 }, 150);
             }
@@ -262,10 +304,7 @@ export default class GjsOskExtension extends Extension {
             Main.inputMethod.disconnect(this._caretId);
             this._caretId = 0;
         }
-        if (this._tapStateTimeout !== null) {
-            clearTimeout(this._tapStateTimeout);
-            this._tapStateTimeout = null;
-        }
+        this._clearTapStateTimeout();
         if (this._touchModeId && this._seat) {
             this._seat.disconnect(this._touchModeId);
             this._touchModeId = 0;
@@ -275,6 +314,15 @@ export default class GjsOskExtension extends Extension {
             global.display.disconnect(this._focusWindowId);
             this._focusWindowId = 0;
         }
+        if (this._grabOpBeginId) {
+            global.display.disconnect(this._grabOpBeginId);
+            this._grabOpBeginId = 0;
+        }
+        if (this._grabOpEndId) {
+            global.display.disconnect(this._grabOpEndId);
+            this._grabOpEndId = 0;
+        }
+        this._activeTouchSlots?.clear();
     }
 
     open_interval() {
@@ -288,7 +336,16 @@ export default class GjsOskExtension extends Extension {
         this._lastTapTime = 0;
         this._lastTapText = false;
         this._lastTapWindow = null;
+        this._tapWindowRect = null;
         this._caretRect = null;
+        this._windowGrabActive = false;
+        this._lastWindowGrabEndTime = 0;
+        this._touchDown = false;
+        this._buttonDown = false;
+        this._pendingTouchOpen = false;
+        this._tapMoved = false;
+        this._tapStartCoords = null;
+        this._activeTouchSlots = new Set();
         let currentFocusWindow = global.display.focus_window;
         if (this._lastWindow !== currentFocusWindow || this._windowFocusTime == null) {
             this._lastWindow = currentFocusWindow;
@@ -300,6 +357,32 @@ export default class GjsOskExtension extends Extension {
                 this._lastWindow = win;
                 this._windowFocusTime = GLib.get_monotonic_time();
             }
+        });
+        this._grabOpBeginId = global.display.connect('grab-op-begin', () => {
+            this._windowGrabActive = true;
+            this._pendingTouchOpen = false;
+            this._touchDown = false;
+            this._buttonDown = false;
+            this._tapMoved = true;
+            this._tapStartCoords = null;
+            this._activeTouchSlots.clear();
+            this._clearTapStateTimeout();
+            this._lastTapTime = 0;
+            this._lastTapWindow = null;
+            this._tapWindowRect = null;
+        });
+        this._grabOpEndId = global.display.connect('grab-op-end', () => {
+            this._windowGrabActive = false;
+            this._lastWindowGrabEndTime = GLib.get_monotonic_time();
+            this._pendingTouchOpen = false;
+            this._touchDown = false;
+            this._buttonDown = false;
+            this._tapStartCoords = null;
+            this._activeTouchSlots.clear();
+            this._clearTapStateTimeout();
+            this._lastTapTime = 0;
+            this._lastTapWindow = null;
+            this._tapWindowRect = null;
         });
         if (this._seat != null) {
             this._touchModeId = this._seat.connect('notify::touch-mode', () => {
@@ -321,11 +404,13 @@ export default class GjsOskExtension extends Extension {
             let [x, y, mods] = global.get_pointer();
             let down = (mods & Clutter.ModifierType.BUTTON1_MASK) != 0;
             if (down && !this._pointerDown && this.Keyboard != null) {
-                if (GLib.get_monotonic_time() - this._lastTouchTime >= 1000000)
+                let recentTouch = (GLib.get_monotonic_time() - this._lastTouchTime) < 1000000;
+                if (!recentTouch && !this._windowGrabActive) {
                     this._lastDeviceTouch = false;
-                let ac = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
-                if (ac != null)
-                    this._onTap(ac, y);
+                    let ac = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+                    if (ac != null)
+                        this._onTap(ac, y);
+                }
             }
             this._pointerDown = down;
         }, 50);
@@ -339,7 +424,7 @@ export default class GjsOskExtension extends Extension {
                 this.Keyboard.updateEdgeStrip();
                 let imFocus = Main.inputMethod.currentFocus;
                 let imFocused = imFocus != null && imFocus.is_focused();
-                if (imFocused && imFocus !== this._lastImFocus && GLib.get_monotonic_time() - this._lastTapTime < 3000000 && !this._lastTapText && this._lastTapWindow !== null && this._lastTapWindow === global.display.focus_window && !Main.overview.visible)
+                if (imFocused && imFocus !== this._lastImFocus && !this._windowGrabActive && !this._tapMoved && GLib.get_monotonic_time() - this._lastTapTime < 3000000 && !this._lastTapText && this._lastTapWindow !== null && this._lastTapWindow === global.display.focus_window && !Main.overview.visible)
                     this._onPanelState(Clutter.InputPanelState.ON);
                 this._lastImFocus = imFocused ? imFocus : null;
                 let tabletModeBlocked = this.settings.get_int("enable-tap-gesture") == 3 && !this._isTabletMode();
@@ -363,9 +448,60 @@ export default class GjsOskExtension extends Extension {
                 || sourceType === Clutter.InputDeviceType.TOUCHSCREEN_DEVICE;
             let ac = null;
             if (isTouch) {
+                let now = GLib.get_monotonic_time();
+                let prevTouchTime = this._lastTouchTime;
                 this._lastDeviceTouch = true;
-                this._lastTouchTime = GLib.get_monotonic_time();
+                this._lastTouchTime = now;
                 ac = global.stage.get_event_actor(event);
+                let inKeyboard = ac != null && this.Keyboard != null && this.Keyboard.contains(ac);
+                if (!inKeyboard) {
+                    let slot = event.get_event_sequence?.()?.get_slot?.() ?? 0;
+                    if (type === Clutter.EventType.TOUCH_BEGIN) {
+                        if (this._activeTouchSlots.size > 0 && (now - prevTouchTime) > 1500000)
+                            this._activeTouchSlots.clear();
+                        this._activeTouchSlots.add(slot);
+                        this._touchDown = true;
+                        if (this._activeTouchSlots.size > 1) {
+                            this._tapMoved = true;
+                            this._pendingTouchOpen = false;
+                            this._clearTapStateTimeout();
+                        } else {
+                            this._tapMoved = false;
+                            this._pendingTouchOpen = false;
+                            this._tapStartCoords = event.get_coords();
+                        }
+                    } else if (type === Clutter.EventType.TOUCH_UPDATE) {
+                        if (this._tapStartCoords != null && !this._tapMoved) {
+                            let [x, y] = event.get_coords();
+                            if (Math.hypot(x - this._tapStartCoords[0], y - this._tapStartCoords[1]) > 16) {
+                                this._tapMoved = true;
+                                this._pendingTouchOpen = false;
+                                this._clearTapStateTimeout();
+                            }
+                        }
+                    } else if (type === Clutter.EventType.TOUCH_END) {
+                        this._activeTouchSlots.delete(slot);
+                        this._touchDown = this._activeTouchSlots.size > 0;
+                        if (!this._touchDown) {
+                            this._tapStartCoords = null;
+                            if (this._pendingTouchOpen && !this._tapMoved && !this._windowGrabActive) {
+                                this._pendingTouchOpen = false;
+                                let focus = Main.inputMethod.currentFocus;
+                                if (focus != null && focus.is_focused())
+                                    this._onPanelState(Clutter.InputPanelState.ON);
+                            } else {
+                                this._pendingTouchOpen = false;
+                            }
+                        }
+                    } else if (type === Clutter.EventType.TOUCH_CANCEL) {
+                        this._activeTouchSlots.delete(slot);
+                        this._touchDown = this._activeTouchSlots.size > 0;
+                        this._tapStartCoords = null;
+                        this._tapMoved = true;
+                        this._pendingTouchOpen = false;
+                        this._clearTapStateTimeout();
+                    }
+                }
             } else if (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.BUTTON_RELEASE || type === Clutter.EventType.SCROLL) {
                 let isEmulated = event.is_pointer_emulated?.() ?? false;
                 let isPointerDev = sourceType === Clutter.InputDeviceType.POINTER_DEVICE
@@ -373,8 +509,26 @@ export default class GjsOskExtension extends Extension {
                 if (!isEmulated && (isPointerDev || (GLib.get_monotonic_time() - this._lastTouchTime) >= 1000000))
                     this._lastDeviceTouch = false;
                 ac = global.stage.get_event_actor(event);
+                let inKeyboard = ac != null && this.Keyboard != null && this.Keyboard.contains(ac);
+                if (!isEmulated && !inKeyboard) {
+                    if (type === Clutter.EventType.BUTTON_PRESS) {
+                        this._buttonDown = true;
+                        this._tapMoved = false;
+                        this._tapStartCoords = event.get_coords();
+                    } else if (type === Clutter.EventType.BUTTON_RELEASE) {
+                        this._buttonDown = false;
+                        this._tapStartCoords = null;
+                    }
+                }
             } else if (type === Clutter.EventType.MOTION) {
                 ac = global.stage.get_event_actor(event);
+                if (this._buttonDown && this._tapStartCoords != null && !this._tapMoved) {
+                    let [x, y] = event.get_coords();
+                    if (Math.hypot(x - this._tapStartCoords[0], y - this._tapStartCoords[1]) > 16) {
+                        this._tapMoved = true;
+                        this._clearTapStateTimeout();
+                    }
+                }
             }
             if (ac != null && (type == Clutter.EventType.BUTTON_PRESS || type == Clutter.EventType.TOUCH_BEGIN))
                 this._onTap(ac, event.get_coords()[1]);
