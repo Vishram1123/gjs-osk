@@ -509,6 +509,20 @@ export default class GjsOskPreferences extends ExtensionPreferences {
         disableEdgeSwipeRow.add_suffix(disableEdgeSwipeDT);
         disableEdgeSwipeRow.activatable_widget = disableEdgeSwipeDT;
 
+        const showDragBarRow = new Adw.ActionRow({
+            title: _('Show Drag Bar'),
+            subtitle: _('Show the top bar with controls, drag handle, and suggestions')
+        });
+        behaviorGroup.add(showDragBarRow);
+
+        const showDragBarDT = new Gtk.Switch({
+            active: settings.get_boolean('show-drag-bar'),
+            valign: Gtk.Align.CENTER,
+        });
+
+        showDragBarRow.add_suffix(showDragBarDT);
+        showDragBarRow.activatable_widget = showDragBarDT;
+
         const enableDragRow = new Adw.ActionRow({
             title: _('Enable Dragging'),
             subtitle: _('Move the keyboard by dragging its top bar')
@@ -636,13 +650,27 @@ export default class GjsOskPreferences extends ExtensionPreferences {
         behaviorGroup.add(row1t5);
 
 
-        let dragOptList = [_("Never"), _("Only on Touch"), _("Always")];
+        let dragOptList = [_("Never"), _("Only on Touch"), _("Always"), _("Only on Touch in Tablet Mode")];
         let dragOpt = Gtk.DropDown.new_from_strings(dragOptList);
         dragOpt.valign = Gtk.Align.CENTER;
         dragOpt.selected = settings.get_int("enable-tap-gesture");
 
         row1t5.add_suffix(dragOpt);
         row1t5.activatable_widget = dragOpt;
+
+        const requireDirectFocusRow = new Adw.ActionRow({
+            title: _('Only on Direct Text Field Click'),
+            subtitle: _('Prevents the keyboard from opening when dragging or clicking windows')
+        });
+        behaviorGroup.add(requireDirectFocusRow);
+
+        const requireDirectFocusDT = new Gtk.Switch({
+            active: settings.get_boolean('require-direct-focus'),
+            valign: Gtk.Align.CENTER,
+        });
+
+        requireDirectFocusRow.add_suffix(requireDirectFocusDT);
+        requireDirectFocusRow.activatable_widget = requireDirectFocusDT;
 
         const showSuggestionsRow = new Adw.ExpanderRow({
             title: _('Show Suggestions in Drag Bar'),
@@ -1134,8 +1162,10 @@ export default class GjsOskPreferences extends ExtensionPreferences {
         settings.bind("layout-landscape", layoutLandscapeDrop, "selected", 0);
         settings.bind("layout-portrait", layoutPortraitDrop, "selected", 0);
         settings.bind("disable-edge-swipe", disableEdgeSwipeDT, "active", 0);
+        settings.bind("show-drag-bar", showDragBarDT, "active", 0);
         settings.bind("enable-drag", dragEnableDT, "active", 0);
         settings.bind("enable-tap-gesture", dragOpt, "selected", 0);
+        settings.bind("require-direct-focus", requireDirectFocusDT, "active", 0);
         settings.bind("indicator-enabled", indEnabled, "active", 0);
         settings.bind("portrait-width-percent", numChanger_pW, "value", 0);
         settings.bind("portrait-height-percent", numChanger_pH, "value", 0);
@@ -1180,12 +1210,22 @@ export default class GjsOskPreferences extends ExtensionPreferences {
             darkCol.set_sensitive(!settings.get_boolean("system-accent-col"));
         })
 
+        const updateDragBarSensitivity = () => {
+            const visible = showDragBarDT.active;
+            enableDragRow.set_sensitive(visible);
+            showSuggestionsRow.set_sensitive(visible);
+        };
+        updateDragBarSensitivity();
+        showDragBarDT.connect("notify::active", updateDragBarSensitivity);
+
         window.connect("close-request", () => {
             settings.set_int("layout-landscape", layoutLandscapeDrop.selected);
             settings.set_int("layout-portrait", layoutPortraitDrop.selected);
             settings.set_boolean("disable-edge-swipe", disableEdgeSwipeDT.active);
+            settings.set_boolean("show-drag-bar", showDragBarDT.active);
             settings.set_boolean("enable-drag", dragEnableDT.active);
             settings.set_int("enable-tap-gesture", dragOpt.selected);
+            settings.set_boolean("require-direct-focus", requireDirectFocusDT.active);
             settings.set_boolean("indicator-enabled", indEnabled.active);
             settings.set_int("portrait-width-percent", numChanger_pW.value);
             settings.set_int("portrait-height-percent", numChanger_pH.value);
