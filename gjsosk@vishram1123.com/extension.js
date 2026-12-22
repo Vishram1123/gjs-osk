@@ -174,7 +174,7 @@ export default class GjsOskExtension extends Extension {
     }
 
     _isTabletMode() {
-        let seat = this._seat ?? Clutter.get_default_backend()?.get_default_seat();
+        let seat = this._seat ?? global.stage.context?.get_backend?.()?.get_default_seat?.() ?? null;
         return seat?.get_touch_mode?.() ?? false;
     }
 
@@ -279,7 +279,7 @@ export default class GjsOskExtension extends Extension {
 
     open_interval() {
         this._disconnectInput();
-        this._seat = Clutter.get_default_backend()?.get_default_seat() ?? null;
+        this._seat = global.stage.context?.get_backend?.()?.get_default_seat?.() ?? null;
         this._lastDeviceTouch = false;
         this._lastTouchTime = 0;
         this._noFocusTicks = 0;
